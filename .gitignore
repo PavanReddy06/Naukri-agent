@@ -1,0 +1,11 @@
+# Secrets: never commit the real key
+.env
+
+# Installed / downloaded (recreate with: npm install && npm run install-browser)
+node_modules/
+.browsers/
+
+# Run output: scraped job data and logs stay local
+output/
+logs/
+*.tmp

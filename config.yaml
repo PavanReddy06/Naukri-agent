@@ -1,0 +1,29 @@
+# Naukri job fetcher settings. Edit freely, then run:  npm start
+
+keywords:
+  - python developer
+  - data analyst
+
+locations:
+  - bangalore
+  - pune
+
+# Years of experience. Jobs whose stated range does not overlap this are dropped.
+experience:
+  min: 2
+  max: 6
+
+max_jobs_per_search: 200   # per keyword + location pair
+posted_within_days: 7      # Naukri's "freshness" filter (1, 3, 7, 15 or 30)
+
+# Browser politeness / robustness
+delay_seconds: [3, 7]      # random wait between page loads
+max_retries: 3             # per page / per Gemini call, with backoff
+headless: true             # set to false to watch the browser
+
+# Gemini (the API key goes in .env, never here)
+gemini:
+  model: gemini-flash-latest      # any model listed for your key in Google AI Studio
+  thinking_level: low             # low = faster; high = slower, more careful
+  min_seconds_between_calls: 4    # keeps us under the free tier's per-minute limit
+  daily_summary: true             # ask Gemini for a short Markdown report after each run

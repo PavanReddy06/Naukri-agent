@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Naukri Job Agent</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#6b7280; --accent:#2563eb; --ok:#15803d; --bad:#b91c1c; --line:#e5e7eb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 20px 60px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+  .row { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  button { font: inherit; font-weight: 600; padding: 12px 22px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { background: #9ca3af; cursor: progress; }
+  #status { font-weight: 600; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .muted { color: var(--muted); }
+  pre { background:#0f172a; color:#cbd5e1; border-radius:8px; padding:12px; max-height:180px; overflow:auto; font-size:12px; margin:16px 0 0; white-space:pre-wrap; }
+  pre:empty { display:none; }
+  .jobs { display:grid; gap:12px; }
+  .job { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .job a { color: var(--accent); font-weight:600; text-decoration:none; font-size:16px; }
+  .job a:hover { text-decoration: underline; }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .skills { margin-top:8px; display:flex; flex-wrap:wrap; gap:6px; }
+  .skill { background:#eef2ff; color:#3730a3; border-radius:999px; padding:2px 10px; font-size:12px; }
+  .spinner { width:16px; height:16px; border:2px solid #cbd5e1; border-top-color:var(--accent); border-radius:50%; display:inline-block; animation:spin 0.8s linear infinite; vertical-align:-3px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Naukri Job Agent</h1>
+  <p class="sub">Each click fetches <strong id="per-click">10</strong> jobs using the searches in config.yaml (1 Gemini call).</p>
+
+  <section class="panel">
+    <div class="row">
+      <button id="start">▶ Start agent</button>
+      <span id="status" class="muted">Idle</span>
+    </div>
+    <pre id="log"></pre>
+  </section>
+
+  <section>
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <h2 style="font-size:18px;margin:0">Jobs from the last run</h2>
+      <span id="saved" class="muted"></span>
+    </div>
+    <div id="jobs" class="jobs"><p class="muted">No jobs yet. Click "Start agent".</p></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const btn = $('start');
+let polling = null;
+
+// Build elements with textContent only: job data comes from a website, never inject it as HTML.
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function renderJobs(jobs, totalSaved) {
+  const box = $('jobs');
+  box.replaceChildren();
+  $('saved').textContent = `${totalSaved} jobs saved in output/jobs.json`;
+  if (!jobs.length) { box.append(el('p', 'muted', 'No jobs in the last run.')); return; }
+  for (const j of jobs) {
+    const card = el('article', 'job');
+    const a = el('a', null, j.title);
+    if (j.job_url?.startsWith('https://www.naukri.com/')) { a.href = j.job_url; a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+    card.append(a);
+    const rating = j.company_rating ? ` ★ ${j.company_rating}` : '';
+    card.append(el('div', 'meta', `${j.company ?? 'Unknown company'}${rating}`));
+    card.append(el('div', 'meta', [j.experience, j.salary ?? 'Salary not disclosed', (j.location || []).join(', '), j.posted].filter(Boolean).join(' · ')));
+    if (j.skills?.length) {
+      const s = el('div', 'skills');
+      for (const k of j.skills.slice(0, 8)) s.append(el('span', 'skill', k));
+      card.append(s);
+    }
+    box.append(card);
+  }
+}
+
+async function loadJobs() {
+  const r = await fetch('/api/jobs');
+  const { lastRun, totalSaved } = await r.json();
+  renderJobs(lastRun, totalSaved);
+}
+
+const EXIT_TEXT = { 0: ['Done ✓', 'ok'], 1: ['Finished with errors (see log)', 'bad'], 2: ['Blocked by Naukri: try again later', 'bad'] };
+
+async function poll() {
+  const s = await (await fetch('/api/status')).json();
+  $('per-click').textContent = s.jobsPerClick;
+  $('log').textContent = s.log.join('\n');
+  $('log').scrollTop = $('log').scrollHeight;
+  if (s.running) {
+    btn.disabled = true;
+    $('status').className = '';
+    $('status').replaceChildren(el('span', 'spinner'), document.createTextNode(' Running: opening Naukri and asking Gemini…'));
+  } else {
+    btn.disabled = false;
+    if (s.exitCode !== null) {
+      const [text, cls] = EXIT_TEXT[s.exitCode] ?? [`Stopped (exit ${s.exitCode})`, 'bad'];
+      $('status').textContent = text;
+      $('status').className = cls;
+    }
+    if (polling) { clearInterval(polling); polling = null; loadJobs(); }
+  }
+  return s;
+}
+
+btn.addEventListener('click', async () => {
+  btn.disabled = true;
+  const r = await fetch('/api/run', { method: 'POST' });
+  if (!r.ok && r.status !== 409) { $('status').textContent = 'Could not start the agent'; $('status').className = 'bad'; btn.disabled = false; return; }
+  polling = setInterval(poll, 1500);
+  poll();
+});
+
+// On page load: show current state and the last run's jobs
+poll().then((s) => { if (s.running) polling = setInterval(poll, 1500); });
+loadJobs();
+</script>
+</body>
+</html>
